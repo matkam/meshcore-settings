@@ -141,5 +141,67 @@ for (const [ver, want] of [
   check("no JS errors on garbage ver", r.errs.length === 0, r.errs.join("; "));
 }
 
+// --- mikecarper (Keymind Cascade) firmware is detected by probing get retry.preset
+{
+  const page = await browser.newPage();
+  const errs = [];
+  page.on("pageerror", (e) => errs.push(e.message));
+  await page.addInitScript(simInit);
+  await page.addInitScript(() => {
+    window.__ver = "v1.19.0.1-halo-keymind-cascade-dev-d63a64a0 (Build: 11-Dec-2026)";
+    window.__preset = "rooftop";
+  });
+  await page.goto(SITE + "#slonorth", { waitUntil: "networkidle" });
+  await page.evaluate(() => { document.querySelector("details.advanced").open = true; });
+  const cmds = () => page.textContent("#commands");
+
+  check("before connecting: retry preset offered", !(await page.isDisabled("#opt-retry")));
+  check("before connecting: retry preset blank by default", (await page.inputValue("#opt-retry")) === "");
+  check("blank retry preset sends nothing", !(await cmds()).includes("retry.preset"), await cmds());
+
+  await page.click("#btn-usb");
+  await page.waitForSelector("#push-session:not([hidden])", { timeout: 10000 });
+  await page.fill("#admin-pw", "hunter2");
+  await page.click("#btn-login");
+  await page.waitForSelector("#btn-push:not([disabled])", { timeout: 20000 });
+
+  const verText = await page.textContent("#detect-ver");
+  check("four-part fork version still maps to 1.16+", (await page.inputValue("#opt-fw")) === "116");
+  check("fork reported with its current preset",
+    /mikecarper firmware, retry preset rooftop/.test(verText), verText);
+  check("fork: retry preset option enabled", !(await page.isDisabled("#opt-retry")));
+  check("fork: hint shows the current preset",
+    /currently on rooftop/.test(await page.textContent("#retry-hint")), await page.textContent("#retry-hint"));
+  check("detection doesn't pick a preset for you", (await page.inputValue("#opt-retry")) === "");
+  check("still nothing sent until one is chosen", !(await cmds()).includes("retry.preset"), await cmds());
+
+  await page.selectOption("#opt-retry", "infra");
+  check("chosen preset is sent", (await cmds()).split("\n").includes("set retry.preset infra"), await cmds());
+  check("chosen preset gets a verification read",
+    (await page.textContent("#verify-block")).includes("get retry.preset"));
+  check("no JS errors on fork detection", errs.length === 0, errs.join("; "));
+  await page.close();
+}
+
+// --- stock firmware: the probe comes back "??:", so the option is withdrawn
+{
+  const page = await browser.newPage();
+  await page.addInitScript(simInit);
+  await page.goto(SITE + "#slonorth", { waitUntil: "networkidle" });
+  await page.evaluate(() => { document.querySelector("details.advanced").open = true; });
+  await page.selectOption("#opt-retry", "infra");
+  check("before connecting: a chosen preset is sent",
+    (await page.textContent("#commands")).includes("set retry.preset infra"));
+  await page.click("#btn-usb");
+  await page.waitForSelector("#push-session:not([hidden])", { timeout: 10000 });
+  await page.fill("#admin-pw", "hunter2");
+  await page.click("#btn-login");
+  await page.waitForSelector("#btn-push:not([disabled])", { timeout: 20000 });
+  check("stock: option disabled", await page.isDisabled("#opt-retry"));
+  check("stock: preset left out of the commands",
+    !(await page.textContent("#commands")).includes("retry.preset"), await page.textContent("#commands"));
+  await page.close();
+}
+
 await browser.close();
 process.exit(pass ? 0 : 1);

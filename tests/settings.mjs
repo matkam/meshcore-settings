@@ -312,7 +312,7 @@ await page.close();
     () => /Done\./.test(document.getElementById("push-status").textContent), null, { timeout: 30000 });
 
   const sent = await p2.evaluate(() => window.__sim.log
-    .filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver"));
+    .filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver" && c !== "get retry.preset"));
   check("the push sends the edited commands, not the generated ones",
     JSON.stringify(sent) === JSON.stringify([
       "set dutycycle 33", "region def us west california centralcoast slo slonorth", "region save", "region get slonorth"]),

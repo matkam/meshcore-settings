@@ -101,7 +101,10 @@ await page.addInitScript(() => {
       send(new Uint8Array([0x06, 0, ...u32(4321), ...u32(400)]));
       const reply = window.__sim.replies[text] !== undefined
         ? window.__sim.replies[text]
-        : (text === "ver" ? window.__ver : "OK");
+        : (text === "ver" ? window.__ver
+          : text === "get retry.preset"
+            ? (window.__preset ? "> " + window.__preset : "??: retry.preset")
+            : "OK");
       setTimeout(() => {
         msgQueue.push(reply);
         send(new Uint8Array([0x83, 1]));
@@ -188,6 +191,12 @@ await page.waitForSelector("#btn-push:not([disabled])", { timeout: 15000 });
 check("send enabled after login (once ver completes)", true);
 check("firmware auto-applied from ver",
   (await page.inputValue("#opt-fw")) === "116", await page.inputValue("#opt-fw"));
+check("probe asked whether it runs mikecarper firmware",
+  (await page.evaluate(() => window.__sim.log)).includes("cli:get retry.preset"));
+check("stock repeater: retry preset option disabled",
+  await page.isDisabled("#opt-retry"));
+check("stock repeater: detection says so",
+  /stock MeshCore/.test(await page.textContent("#detect-ver")), await page.textContent("#detect-ver"));
 check("location offered as choices, none marked chosen until clicked",
   (await page.isVisible("#detect-choices")) &&
   (await page.$$eval("#detect-choices button", (bs) => bs.every((b) => b.getAttribute("aria-pressed") === "false"))));
@@ -212,7 +221,7 @@ await page.waitForFunction(
 const sim = await page.evaluate(() => window.__sim.log);
 console.log("  device saw:", JSON.stringify(sim, null, 0));
 
-const sentCmds = sim.filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver");
+const sentCmds = sim.filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver" && c !== "get retry.preset");
 check("sent exactly the generated commands + verification",
   JSON.stringify(sentCmds) === JSON.stringify([
     "set path.hash.mode 1", "set flood.advert.interval 47", "set loop.detect moderate",
@@ -235,7 +244,7 @@ await page.click("#btn-push");
 await page.waitForFunction(
   () => /rejected command/.test(document.getElementById("push-status").textContent), null, { timeout: 30000 });
 
-const afterFail = await page.evaluate(() => window.__sim.log.filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver"));
+const afterFail = await page.evaluate(() => window.__sim.log.filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver" && c !== "get retry.preset"));
 check("stops at the failing command, sends nothing after",
   JSON.stringify(afterFail) === JSON.stringify([
     "set path.hash.mode 1", "set flood.advert.interval 47", "set loop.detect moderate",
@@ -260,11 +269,30 @@ await page.click("#btn-push");   // no confirm on resume
 await page.waitForFunction(
   () => /Done\./.test(document.getElementById("push-status").textContent), null, { timeout: 30000 });
 
-const resumed = await page.evaluate(() => window.__sim.log.filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver"));
+const resumed = await page.evaluate(() => window.__sim.log.filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)).filter((c) => c !== "ver" && c !== "get retry.preset"));
 check("resume restarts at the failed line, not from scratch",
   JSON.stringify(resumed) === JSON.stringify([
     "region def us west california centralcoast slo slonorth", "region save", "region get slonorth"]),
   JSON.stringify(resumed));
+
+// ---------- 3b. stock "unknown config" replies count as failures ----------
+// Stock firmware answers a set it doesn't have with "unknown config: …", not
+// "Err", and that must stop the run rather than read as applied.
+await page.evaluate(() => { document.querySelector("details.advanced").open = true; });
+await page.selectOption("#opt-loop", "strict");   // a settings change, so the run starts afresh
+await page.evaluate(() => {
+  window.__sim.log.length = 0;
+  window.__sim.replies["set loop.detect strict"] = "unknown config: loop.detect strict";
+});
+page.once("dialog", (d) => d.accept());
+await page.click("#btn-push");
+await page.waitForFunction(
+  () => /rejected command/.test(document.getElementById("push-status").textContent), null, { timeout: 30000 });
+const unknownSent = await page.evaluate(() => window.__sim.log.filter((l) => l.startsWith("cli:")).map((l) => l.slice(4)));
+check("unknown config stops the run there",
+  unknownSent[unknownSent.length - 1] === "set loop.detect strict", JSON.stringify(unknownSent));
+await page.evaluate(() => { delete window.__sim.replies["set loop.detect strict"]; });
+await page.selectOption("#opt-loop", "moderate");
 
 // ---------- 4. changing settings resets progress ----------
 await page.selectOption("#opt-fw", "110");

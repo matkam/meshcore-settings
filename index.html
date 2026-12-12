@@ -217,6 +217,16 @@
           <input id="opt-flood" type="number" min="0" max="168" step="1" value="47">
           <p class="hint" id="flood-hint"></p>
         </div>
+        <div class="field">
+          <label for="opt-retry">Retry preset (mikecarper firmware only)</label>
+          <select id="opt-retry">
+            <option value="" selected>Leave unset (don't send)</option>
+            <option value="infra">infra</option>
+            <option value="rooftop">rooftop</option>
+            <option value="mobile">mobile</option>
+          </select>
+          <p class="hint" id="retry-hint"></p>
+        </div>
         <div class="field checkbox">
           <label><input type="checkbox" id="opt-home"> Set home and default region</label>
           <p class="hint">

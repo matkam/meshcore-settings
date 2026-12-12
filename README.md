@@ -155,7 +155,8 @@ level and the shapes carried on working.
 ## The other settings
 
 These all live under **Options**. The flood advert interval and loop detection are
-sent by default; the duty cycle and owner info are blank until you fill them in.
+sent by default; the duty cycle, owner info and retry preset are blank until you fill
+them in.
 
 **Owner info** — `set owner.info <text>`, added in firmware 1.12. A free-text box:
 put whatever lets a neighbour reach you about the node — an email address, a Discord
@@ -200,6 +201,24 @@ the hashes it stamps on its own adverts:
 | `strict` | 1+ | 1+ | 1+ |
 
 The firmware default is `off`, so sending `moderate` is a deliberate change.
+
+**Retry preset** — `set retry.preset <infra|rooftop|mobile>`, on
+[mikecarper's Keymind Cascade firmware](https://github.com/mikecarper/MeshCore) only.
+That fork resends a flood packet when it doesn't hear another repeater pass it on.
+Its presets set that budget along with the direct-message retries:
+
+| Preset | Flood resends | For packets the repeater sends itself |
+| --- | --- | --- |
+| `infra` | 1 | 2 |
+| `rooftop` (firmware default) | 3 | 6 |
+| `mobile` | 15 | 15 |
+
+Under congestion each resend adds load, and the later ones use slower coding that
+stays on air longer, so `infra` is the lightest on a busy channel. Applying a preset
+replaces any hand-tuned retry settings, which the firmware reports as `custom`. The
+option is blank by default, so nothing is sent. Stock MeshCore has no such command
+and replies `unknown config`. When a connected repeater turns out to be stock, the
+option is disabled and left out of the commands.
 
 ## Carrying more than one place
 
@@ -561,6 +580,12 @@ Once connected, the repeater can answer both questions the page otherwise asks y
   `<version> (Build: <date>)`. That's the device stating a fact about itself, so the
   version selector is set directly. An unparseable reply is reported and the
   selector left alone.
+- **mikecarper firmware** is detected with `get retry.preset` straight after `ver`.
+  The fork answers `> infra`, `> rooftop`, `> mobile` or `> custom`; stock MeshCore
+  answers `??: retry.preset`. The fork's `ver` usually gives it away too, with a
+  four-part version such as `v1.19.0.1-…`, but a self-built image can report anything,
+  so the read-only probe decides. A stock answer disables the retry preset option; a
+  fork answer shows the current preset and still leaves the choice to you.
 
 Positions live alongside each place in `data/regions.yaml` — at any level, not
 just the deepest. `npm run validate` checks they land on the map, that no two are
@@ -574,6 +599,9 @@ Two things worth knowing:
   applied region chain leaves the repeater holding some names and silently dropping
   traffic for the rest. On 1.16+ the whole chain is one `region def` packet, which
   is a real reliability advantage over the ten-packet `region put` sequence.
+  A reply counts as a failure when it starts with `Err` or `Error`, or with
+  `unknown config`, `??:` or `Unknown command`, which is how firmware answers a
+  command it doesn't have.
 - The admin password never leaves the browser except over USB/BLE to your own
   companion node, and is never written to storage or the URL. There is no server.
 
