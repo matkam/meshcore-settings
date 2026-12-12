@@ -59,6 +59,12 @@ const els = {
  *
  * Firmware version comes from running `ver` after login. That is the device
  * stating a fact about itself, so it is applied directly.
+ *
+ * Whether it runs mikecarper's Keymind Cascade fork comes from `get
+ * retry.preset` straight after. The fork answers "> infra" (or rooftop, mobile,
+ * custom); stock MeshCore answers "??: retry.preset". The fork's `ver` string
+ * usually gives it away too (four-part versions such as v1.19.0.1), but a self
+ * build can say anything, so the read-only probe is what decides.
  */
 const DETECT_NEAR_KM = 25;   // beyond this the match is too loose to suggest
 const DETECT_CHOICES = 3;    // how many candidates to offer
@@ -73,6 +79,7 @@ function resetDetect() {
   els.detectLoc.textContent = "";
   els.detectVer.textContent = "";
   els.detectBox.hidden = true;
+  if (window.SettingsState) { window.SettingsState.setFork(null); }
 }
 
 function detectLocation(contact) {
@@ -170,9 +177,40 @@ async function detectFirmware(contact) {
   const tier = firmwareTier(parseInt(m[1], 10), parseInt(m[2], 10));
   const labels = { 116: "1.16 or newer", 115: "1.15", 114: "1.14", 110: "1.10 – 1.13" };
   window.SettingsState.setFirmware(tier);
-  els.detectVer.textContent =
-    "Repeater reports " + reply.trim() + " — firmware set to " + labels[tier] + ".";
+  const verText = "Repeater reports " + reply.trim() + " — firmware set to " + labels[tier] + ".";
+  els.detectVer.textContent = verText;
+
+  const fork = await detectFork(contact);
+  if (fork.isFork === true) {
+    els.detectVer.textContent = verText + " It runs mikecarper firmware, retry preset " +
+      fork.preset + ".";
+  } else if (fork.isFork === false) {
+    els.detectVer.textContent = verText + " It runs stock MeshCore, so mikecarper-only " +
+      "settings are left out.";
+  }
 }
+
+// A reply the fork gives to `get retry.preset`, and nothing stock firmware says.
+const PRESET_REPLY = /^>\s*(infra|rooftop|mobile|custom)\b/i;
+
+async function detectFork(contact) {
+  let reply;
+  try {
+    reply = await runCli(contact.publicKey, "get retry.preset");
+  } catch (e) {
+    // No answer says nothing either way, so the option stays offered.
+    return { isFork: null };
+  }
+  const m = reply.trim().match(PRESET_REPLY);
+  const info = m ? { isFork: true, preset: m[1].toLowerCase() } : { isFork: false };
+  window.SettingsState.setFork(info);
+  return info;
+}
+
+// How a repeater says no. Stock and fork firmware both answer "Err…" or
+// "Error…" for bad values, "unknown config: …" for a set they don't have,
+// "??: …" for an unknown get, and "Unknown command" for anything else.
+const REJECTED = /^(err(or)?\b|unknown (config|command)|\?\?:)/i;
 
 // Truthiness rather than `in` — some browsers expose the property as undefined.
 const hasSerial = typeof navigator !== "undefined" && !!navigator.serial;
@@ -568,7 +606,7 @@ async function push() {
       return;
     }
 
-    if (/^Err\b/i.test(reply.trim())) {
+    if (REJECTED.test(reply.trim())) {
       stopAt(n, reply,
         "The repeater rejected command " + (n + 1) + ". Nothing after it was sent — " +
         "fix the problem and press Send settings to resume from here.");

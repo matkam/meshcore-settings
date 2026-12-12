@@ -69,7 +69,10 @@ export const simInit = () => {
       send(new Uint8Array([0x06, 0, ...u32(4321), ...u32(400)]));
       const reply = window.__sim.replies[text] !== undefined
         ? window.__sim.replies[text]
-        : (text === "ver" ? window.__ver : "OK");
+        : (text === "ver" ? window.__ver
+          : text === "get retry.preset"
+            ? (window.__preset ? "> " + window.__preset : "??: retry.preset")
+            : "OK");
       setTimeout(() => {
         msgQueue.push(reply);
         send(new Uint8Array([0x83, 1]));

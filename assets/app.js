@@ -45,6 +45,8 @@ window.RegionData.ready(function (DATA) {
     loopHint: $("loop-hint"),
     flood: $("opt-flood"),
     floodHint: $("flood-hint"),
+    retry: $("opt-retry"),
+    retryHint: $("retry-hint"),
     owner: $("opt-owner"),
     ownerHint: $("owner-hint"),
     commandsEdit: $("commands-edit"),
@@ -150,9 +152,19 @@ window.RegionData.ready(function (DATA) {
       // the two versions that do have it, it is offered everywhere and the
       // oldest tier says plainly that it might come back unknown.
       ownerInfo: true,
-      ownerInfoUncertain: v < 114
+      ownerInfoUncertain: v < 114,
+      // Not a MeshCore version at all: retry presets exist only on mikecarper's
+      // Keymind Cascade fork, whose versions all land in the 1.16+ tier. The
+      // selector can't say which firmware a repeater runs, so the option is
+      // offered unless a connected repeater has answered the probe as stock.
+      retryPreset: fork.isFork !== false
     };
   }
+
+  // What a connected repeater said about itself, beyond its version: whether it
+  // runs mikecarper's fork (true / false / null for not asked), and the retry
+  // preset it reported. Set by the push panel via SettingsState.setFork.
+  var fork = { isFork: null, preset: null };
 
   var FW_HINTS = {
     116: "Everything current: the whole chain goes in one region def line.",
@@ -175,6 +187,14 @@ window.RegionData.ready(function (DATA) {
     minimal: "Rejects a flood packet once this repeater's own id already appears 4 times in a 1-byte path, twice in a 2-byte path, or once in a 3-byte path. The most forgiving setting.",
     moderate: "Rejects a flood packet once this repeater's own id already appears twice in a 1-byte path, or once in a 2- or 3-byte path. A packet that has been through here and come back is dropped rather than repeated.",
     strict: "Rejects a flood packet the moment this repeater's own id appears in its path at all, whatever the hash size. The least likely to let a loop through, and the most likely to drop a legitimate re-flood."
+  };
+
+  // The flood figures are per the fork's CLI reference: the configured count,
+  // then doubled (capped at 15) for packets the repeater sends itself.
+  var RETRY_WHY = {
+    infra: "mikecarper firmware only. The fewest resends: a flood packet is sent again once if no other repeater is heard passing it on, twice for packets this repeater sends itself, with fewer and slower direct retries. Meant for fixed sites with solid links, and adds the least airtime when the channel is busy.",
+    rooftop: "mikecarper firmware only. The firmware default: up to 3 flood resends, 6 for packets this repeater sends itself, and a long direct-retry window for weak rooftop links.",
+    mobile: "mikecarper firmware only. Up to 15 flood resends with shorter spacing, for a node that moves. The most airtime of the three, so not meant for a fixed repeater."
   };
 
   /* ---------- index ---------- */
@@ -296,6 +316,20 @@ window.RegionData.ready(function (DATA) {
     },
 
     firmwareTier: function () { return els.fw.value; },
+
+    // What a connected repeater answered to the fork probe: isFork true, false,
+    // or null when nothing is connected; preset is its reported retry preset.
+    // Only re-renders on a real change, so re-probing the same repeater doesn't
+    // throw away push progress.
+    setFork: function (info) {
+      var next = {
+        isFork: info && typeof info.isFork === "boolean" ? info.isFork : null,
+        preset: (info && info.preset) || null
+      };
+      if (next.isFork === fork.isFork && next.preset === fork.preset) { return; }
+      fork = next;
+      render();
+    },
 
     // Everything currently ticked, so the map can mark all of it rather than
     // reaching into the picker's markup. Identifiers only — the map looks the
@@ -1051,6 +1085,9 @@ window.RegionData.ready(function (DATA) {
     if (c.loopDetect && els.loop.value) {
       lines.push("set loop.detect " + els.loop.value);
     }
+    if (c.retryPreset && els.retry.value) {
+      lines.push("set retry.preset " + els.retry.value);
+    }
     if (c.ownerInfo && ownerValue()) {
       lines.push("set owner.info " + ownerValue());
     }
@@ -1196,6 +1233,8 @@ window.RegionData.ready(function (DATA) {
         "of the packet being judged, not on the setting above."
       : "set loop.detect arrived in firmware 1.14, so it is left out entirely on this version.";
 
+    renderRetryHint(c);
+
     var flood = floodValue();
     els.floodHint.textContent = flood === null
       ? "Blank, so the repeater's existing interval is left alone."
@@ -1212,6 +1251,30 @@ window.RegionData.ready(function (DATA) {
             (flood === c.floodAdvertDefault ? " " + flood + " is that default." : "");
 
     renderOwnerHint(c);
+  }
+
+  function renderRetryHint(c) {
+    els.retry.disabled = !c.retryPreset;
+    if (!c.retryPreset) {
+      els.retryHint.textContent =
+        "This repeater runs stock MeshCore, which has no retry presets, so this is left out.";
+      return;
+    }
+
+    var what =
+      "Repeaters on mikecarper's Keymind Cascade firmware resend a flood packet when they " +
+      "don't hear another repeater pass it on. infra allows 1 resend (2 for the repeater's " +
+      "own packets), rooftop — the firmware default — 3 (6), and mobile 15. Under " +
+      "congestion each resend adds load, and the later ones use slower coding that stays " +
+      "on air longer. Applying a preset replaces any hand-tuned retry settings.";
+
+    var detected = fork.isFork
+      ? " This repeater runs mikecarper firmware" +
+        (fork.preset ? ", currently on " + fork.preset + "." : ".")
+      : " Stock MeshCore doesn't have this setting and replies unknown config.";
+
+    els.retryHint.textContent = what + detected +
+      (els.retry.value ? "" : " Blank, so nothing is sent and the repeater keeps what it has.");
   }
 
   function renderOwnerHint(c) {
@@ -1306,6 +1369,7 @@ window.RegionData.ready(function (DATA) {
     if (built.caps.hashMode) { lines.push("get path.hash.mode"); }
     if (built.caps.floodAdvert && floodValue() !== null) { lines.push("get flood.advert.interval"); }
     if (built.caps.loopDetect && els.loop.value) { lines.push("get loop.detect"); }
+    if (built.caps.retryPreset && els.retry.value) { lines.push("get retry.preset"); }
     if (built.caps.ownerInfo && ownerValue()) { lines.push("get owner.info"); }
 
     var block = el("div", "code-block");
@@ -1363,6 +1427,10 @@ window.RegionData.ready(function (DATA) {
 
     if (built.caps.loopDetect && els.loop.value) {
       items.push(["set loop.detect " + els.loop.value, LOOP_WHY[els.loop.value]]);
+    }
+
+    if (built.caps.retryPreset && els.retry.value) {
+      items.push(["set retry.preset " + els.retry.value, RETRY_WHY[els.retry.value]]);
     }
 
     if (built.caps.ownerInfo && ownerValue()) {
@@ -1469,7 +1537,7 @@ window.RegionData.ready(function (DATA) {
 
   /* ---------- options ---------- */
 
-  [els.duty, els.hash, els.home, els.verify, els.fw, els.loop, els.flood, els.owner]
+  [els.duty, els.hash, els.home, els.verify, els.fw, els.loop, els.flood, els.retry, els.owner]
     .forEach(function (input) { input.addEventListener("change", render); });
   // The typed fields re-render as you go, rather than waiting for a blur.
   [els.duty, els.flood, els.owner]
